@@ -14,7 +14,7 @@
 
 struct vbs_gga {
 	double lat_deg, lon_deg;
-	double h_ellipsoidal;		/* metres; 0 if the sentence carried no height */
+	double h_ellipsoidal;		/* metres; 0 if altitude or geoid separation is missing or invalid */
 	int fix_quality;		/* field 6: 0 none, 1 GPS, 2 DGPS, 4 RTK fixed, 5 float, ... */
 	int nsat;
 	int has_height;

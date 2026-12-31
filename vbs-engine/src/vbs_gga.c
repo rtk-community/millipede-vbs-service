@@ -6,15 +6,19 @@
 
 #include "vbs/vbs_gga.h"
 
+/* A partial field cannot supply a position or a height component. */
+static int number(const char *s, double *out) {
+	char *end;
+
+	*out = strtod(s, &end);
+	return end != s && *end == '\0' && isfinite(*out);
+}
+
 /* ddmm.mmmm -> degrees; -1 on a malformed field */
 static int dm_to_deg(const char *s, int lon, double *out) {
 	double v, deg, min;
-	char *end;
 
-	if (s == NULL || *s == '\0')
-		return -1;
-	v = strtod(s, &end);
-	if (end == s || !isfinite(v) || v < 0.0)
+	if (!number(s, &v) || v < 0.0)
 		return -1;
 	deg = floor(v / 100.0);
 	min = v - deg * 100.0;
@@ -37,19 +41,22 @@ int vbs_gga_parse(const char *line, struct vbs_gga *out) {
 	/* $GPGGA, $GNGGA, $GLGGA ... : talker varies, sentence is what matters */
 	if (strlen(dollar) < 10 || dollar[1] != 'G' || strncmp(dollar + 3, "GGA,", 4) != 0)
 		return -1;
-	snprintf(buf, sizeof buf, "%s", dollar + 1);
+	if (snprintf(buf, sizeof buf, "%s", dollar + 1) >= (int)sizeof buf)
+		return -1;
+	p = buf + strcspn(buf, "\r\n");
+	if (p[strspn(p, "\r\n")] != '\0')
+		return -1;	/* a line break must not hide a checksum */
+	*p = '\0';
 	/* checksum, when present: XOR of everything between $ and * */
 	if ((star = strchr(buf, '*')) != NULL) {
-		unsigned x = 0, want;
+		unsigned x = 0;
 
 		for (p = buf; p < star; p++)
 			x ^= (unsigned char)*p;
-		if (sscanf(star + 1, "%2x", &want) == 1 && want != x)
+		if (strlen(star + 1) != 2 || !isxdigit((unsigned char)star[1]) ||
+		    !isxdigit((unsigned char)star[2]) || strtoul(star + 1, NULL, 16) != x)
 			return -1;
 		buf[star - buf] = '\0';
-	} else {
-		/* strip CR/LF */
-		buf[strcspn(buf, "\r\n")] = '\0';
 	}
 	for (p = buf; nf < 20 && p != NULL; nf++) {
 		f[nf] = p;
@@ -75,13 +82,13 @@ int vbs_gga_parse(const char *line, struct vbs_gga *out) {
 	out->lon_deg = lon;
 	out->fix_quality = atoi(f[6]);
 	out->nsat = atoi(f[7]);
-	if (f[9][0] != '\0') {
-		double alt = strtod(f[9], NULL), sep = 0.0;
+	if (nf > 11) {
+		double alt, sep;
 
-		if (nf > 11 && f[11][0] != '\0')
-			sep = strtod(f[11], NULL);
-		out->h_ellipsoidal = alt + sep;
-		out->has_height = isfinite(out->h_ellipsoidal);
+		if (number(f[9], &alt) && number(f[11], &sep) && isfinite(alt + sep)) {
+			out->h_ellipsoidal = alt + sep;
+			out->has_height = 1;
+		}
 	}
 	return 0;
 }

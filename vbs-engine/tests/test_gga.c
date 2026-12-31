@@ -22,13 +22,37 @@ int main(void) {
 
 	printf("=== GGA ===\n");
 	/* a real-looking Paris sentence, checksum computed for it */
-	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,*4C", &g) == 0 ||
-	    vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,", &g) == 0,
-	    "a well-formed GGA parses");
-	vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,", &g);
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,*75\r\n", &g) == 0,
+	    "a well-formed GGA with a checksum parses");
 	check(fabs(g.lat_deg - 48.8566) < 1e-4 && fabs(g.lon_deg - 2.3522) < 1e-4, "lat/lon in degrees");
 	check(g.has_height && fabs(g.h_ellipsoidal - 79.6) < 1e-6, "height is orthometric + geoid separation");
 	check(g.fix_quality == 4 && g.nsat == 12, "fix quality and satellite count");
+
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,*zz", &g) != 0,
+	    "a non-hexadecimal checksum is not a missing checksum");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,*750", &g) != 0,
+	    "a checksum has exactly two hex digits");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,\r*00\n", &g) != 0,
+	    "an internal carriage return cannot hide the checksum");
+	check(vbs_gga_parse("$GPGGA,123519,4851.39x,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,", &g) != 0,
+	    "a partial latitude does not provide a rover position");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,bad,M,44.6,M,,", &g) == 0 &&
+	    !g.has_height && g.h_ellipsoidal == 0.0, "a malformed altitude cannot be replaced by geoid separation");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,4x,M,,", &g) == 0 &&
+	    !g.has_height && g.h_ellipsoidal == 0.0, "an incomplete geoid separation leaves height unavailable");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,,M,,", &g) == 0 &&
+	    !g.has_height, "orthometric height alone is not ellipsoidal height");
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,-4.6,M,,", &g) == 0 &&
+	    g.has_height && fabs(g.h_ellipsoidal - 30.4) < 1e-6, "a negative geoid separation is applied");
+
+	check(vbs_gga_parse("$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,0.0,M,0.0,M,,", &g) == 0 &&
+	    g.has_height && g.h_ellipsoidal == 0.0, "a measured zero height is still available");
+	{
+		char line[350];
+
+		snprintf(line, sizeof line, "$GPGGA,123519,4851.3960,N,00221.1320,E,4,12,0.9,35.0,M,44.6,M,,%0256d*00", 0);
+		check(vbs_gga_parse(line, &g) != 0, "an overlong line cannot lose its checksum during parsing");
+	}
 
 	check(vbs_gga_parse("$GNGGA,000000.00,3352.1234,S,15112.5678,W,1,08,1.0,10.0,M,20.0,M,,*00", &g) != 0,
 	    "a wrong checksum is refused");
