@@ -39,6 +39,7 @@ static void b(struct vbs_policy_base *out, const char *mp, const char *rec, doub
 	out->gps_bands = 0;
 	out->fw = NULL;
 	out->live = 1;
+	out->frame = NULL;
 }
 
 /* fam_set(rec, first, step=18, n=5): auxiliaries spread north as well as east */
@@ -301,6 +302,16 @@ int main(void) {
 		bs[3].gps_bands = 2;
 		vbs_policy_decide(O, bs, 4, VBS_POLICY_CHECK_BANDS, &d);
 		check(!d.serve && !strcmp(d.rule, "R0"), "3 Mosaic + only a two-band reserve -> R0, no 2 + 1");
+
+		bs[0].frame = bs[1].frame = bs[2].frame = "F1";
+		bs[3].frame = "F2";
+		vbs_policy_decide(O, bs, 4, 0, &d);
+		check(!d.serve && !strcmp(d.rule, "R0"), "3 Mosaic + only a cross-frame reserve -> R0");
+		b(&bs[4], "same frame", MOS, 200, 0);
+		bs[4].frame = "F1";
+		vbs_policy_decide(O, bs, 5, 0, &d);
+		check(d.serve && d.ncluster == 4 && d.cluster[3] == 4,
+		    "  the farther reserve in the primary's frame is offered");
 	}
 
 	/*

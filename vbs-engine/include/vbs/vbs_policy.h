@@ -38,6 +38,7 @@ struct vbs_policy_base {
 	int gps_bands;			/* distinct GPS bands among L1/L2/L5 delivered; 0 = unknown */
 	const char *fw;			/* receiver firmware from RTCM 1033; NULL/empty = unknown */
 	int live;			/* 0: not currently streaming, ignored entirely */
+	const char *frame;		/* reference frame; NULL if the caller provides no frame data */
 };
 
 /*

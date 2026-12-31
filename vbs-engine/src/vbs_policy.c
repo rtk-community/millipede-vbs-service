@@ -155,6 +155,7 @@ void vbs_policy_decide(const double *rover_xyz, const struct vbs_policy_base *ba
 	int total_in_radius = 0, redundant = 0;
 	/* per family: the members within reach, nearest first */
 	struct ranked *fam[VBS_NFAM];
+	const char *primary_frame[VBS_NFAM] = {NULL};
 	int nfam[VBS_NFAM] = {0, 0, 0, 0};
 	int has[VBS_NFAM] = {0, 0, 0, 0};
 	int n_reach = 0, has_mix, backup_ok = 0;
@@ -197,6 +198,9 @@ void vbs_policy_decide(const double *rover_xyz, const struct vbs_policy_base *ba
 		if (all[i].d <= CLUSTER_RADIUS_KM) {
 			n_reach++;
 			if (f != VBS_FAM_OTHER) {
+				/* A station without a frame is gated out before master selection. */
+				if (nfam[f] == 0 || (primary_frame[f] && !*primary_frame[f]))
+					primary_frame[f] = bases[all[i].idx].frame;
 				total_in_radius++;
 				fam[f][nfam[f]++] = all[i];
 			}
@@ -204,17 +208,21 @@ void vbs_policy_decide(const double *rover_xyz, const struct vbs_policy_base *ba
 	}
 
 	/*
-	 * The backup candidates: all[] is sorted, so the first beyond reach is the nearest. A
-	 * station R2s would refuse is passed over for the next one out: offered as the reserve, it
-	 * would veto a cluster that serves without it (T0990C0990: CSEL, two GPS bands, refused a
-	 * Mosaic cluster of four).
+	 * The backup candidates: all[] is sorted, so the first eligible station beyond reach is
+	 * the nearest. A reserve must share the first usable primary's frame; the engine would drop
+	 * a mismatched reserve, leaving a short cluster one auxiliary short. Also pass over any
+	 * station R2s would refuse (T0990C0990: CSEL, two GPS bands, vetoed a Mosaic cluster of four).
 	 */
 	for (i = 0; i < nall && !(flags & VBS_POLICY_NO_BACKUP); i++) {
 		const struct vbs_policy_base *b = &bases[all[i].idx];
 		int f = b->family;
+		const char *frame;
 
 		if (all[i].d <= CLUSTER_RADIUS_KM || all[i].d > BACKUP_RADIUS_KM ||
-		    f == VBS_FAM_OTHER || bk[f] >= 0)
+		    f == VBS_FAM_OTHER || nfam[f] == 0 || bk[f] >= 0)
+			continue;
+		frame = primary_frame[f];
+		if (frame != NULL && (!*frame || b->frame == NULL || strcmp(frame, b->frame) != 0))
 			continue;
 		if ((flags & VBS_POLICY_CHECK_BANDS) && ((b->gps_bands > 0 &&
 		    b->gps_bands < MIN_GPS_BANDS) || vbs_policy_fw_blocked(b->fw)))

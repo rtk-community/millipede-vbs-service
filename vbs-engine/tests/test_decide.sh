@@ -95,7 +95,7 @@ cat > "$FX/cache.json" <<'JSON'
 {"mp":"UA","marker":"T00000XXX","rec":"UNICORE UM980","ant":"","frame":"F2","xyz":[4400849.09,561510.227,4567673.823],"live":true},
 {"mp":"UB","marker":"T00001XXX","rec":"UNICORE UM980","ant":"","frame":"F1","xyz":[4377600.273,526425.789,4593939.562],"live":true},
 {"mp":"UC","marker":"T00002XXX","rec":"UNICORE UM980","ant":"","frame":"F1","xyz":[4446185.252,544861.338,4525873.945],"live":true},
-{"mp":"UR","marker":"T00003XXX","rec":"UNICORE UM980","ant":"","frame":"F1","xyz":[4378019.129,718132.963,4567673.823],"live":true},
+{"mp":"UR","marker":"T00003XXX","rec":"UNICORE UM980","ant":"","frame":"F2","xyz":[4378019.129,718132.963,4567673.823],"live":true},
 {"mp":"MA","marker":"T00004XXX","rec":"SEPT MOSAIC-X5","ant":"","frame":"F1","xyz":[4374965.319,536133.634,4595317.488],"live":true},
 {"mp":"MB","marker":"T00005XXX","rec":"SEPT MOSAIC-X5","ant":"","frame":"F1","xyz":[4394310.25,583885.473,4571139.067],"live":true},
 {"mp":"MC","marker":"T00006XXX","rec":"SEPT MOSAIC-X5","ant":"","frame":"F1","xyz":[4439723.866,538982.277,4532868.326],"live":true},
@@ -107,7 +107,7 @@ cat > "$FX/coords.json" <<'JSON'
 "UA":{"x_m":4400849.09,"y_m":561510.227,"z_m":4567673.823,"reference_frame":"F2","calculation_quality":"FINAL"},
 "UB":{"x_m":4377600.273,"y_m":526425.789,"z_m":4593939.562,"reference_frame":"F1","calculation_quality":"FINAL"},
 "UC":{"x_m":4446185.252,"y_m":544861.338,"z_m":4525873.945,"reference_frame":"F1","calculation_quality":"FINAL"},
-"UR":{"x_m":4378019.129,"y_m":718132.963,"z_m":4567673.823,"reference_frame":"F1","calculation_quality":"FINAL"},
+"UR":{"x_m":4378019.129,"y_m":718132.963,"z_m":4567673.823,"reference_frame":"F2","calculation_quality":"FINAL"},
 "MA":{"x_m":4374965.319,"y_m":536133.634,"z_m":4595317.488,"reference_frame":"F1","calculation_quality":"FINAL"},
 "MB":{"x_m":4394310.25,"y_m":583885.473,"z_m":4571139.067,"reference_frame":"F1","calculation_quality":"FINAL"},
 "MC":{"x_m":4439723.866,"y_m":538982.277,"z_m":4532868.326,"reference_frame":"F1","calculation_quality":"FINAL"},
@@ -148,6 +148,51 @@ for want in "TEST MODE" "SERVE: forced:" "test: production R2 SERVE"; do
 	*) echo "FAIL: --force output missing '$want'"; fail=1 ;;
 	esac
 done
+# 6. A reserve must share the master's frame. The closer reserve RF2 is in the wrong frame,
+#    so the more distant RF1 must be tried for the three in-range UM980 stations in F1.
+cat > "$FX/reserve.json" <<'JSON'
+{"version":1,"generated":"fixture","bases":[
+{"mp":"UA","rec":"UNICORE UM980","frame":"F1","xyz":[4400849.09,561510.227,4567673.823],"live":true},
+{"mp":"UB","rec":"UNICORE UM980","frame":"F1","xyz":[4377600.273,526425.789,4593939.562],"live":true},
+{"mp":"UC","rec":"UNICORE UM980","frame":"F1","xyz":[4446185.252,544861.338,4525873.945],"live":true},
+{"mp":"RF2","rec":"UNICORE UM980","frame":"F1","xyz":[4380299,702470,4567674],"live":true},
+{"mp":"RF1","rec":"UNICORE UM980","frame":"F1","xyz":[4378019.129,718132.963,4567673.823],"live":true}]}
+JSON
+cat > "$FX/reserve-coords.json" <<'JSON'
+{"sources":{
+"UA":{"x_m":4400849.09,"y_m":561510.227,"z_m":4567673.823,"reference_frame":"F1","calculation_quality":"FINAL"},
+"UB":{"x_m":4377600.273,"y_m":526425.789,"z_m":4593939.562,"reference_frame":"F1","calculation_quality":"FINAL"},
+"UC":{"x_m":4446185.252,"y_m":544861.338,"z_m":4525873.945,"reference_frame":"F1","calculation_quality":"FINAL"},
+"RF2":{"x_m":4380299,"y_m":702470,"z_m":4567674,"reference_frame":"F2","calculation_quality":"FINAL"},
+"RF1":{"x_m":4378019.129,"y_m":718132.963,"z_m":4567673.823,"reference_frame":"F1","calculation_quality":"FINAL"}}}
+JSON
+out=$("$VBSD" --tiles square --cache "$FX/reserve.json" --coords "$FX/reserve-coords.json" \
+    --decide 46.0 7.0 2>&1); rc=$?
+case "$out" in
+*"R2 SERVE: homogeneous UM980"*"backup: RF1,"*)
+	[ "$rc" = 0 ] || { echo "FAIL: same-frame reserve serves but exits $rc"; fail=1; } ;;
+*) printf 'FAIL: expected the farther same-frame reserve RF1 (exit %s)\n%s\n' "$rc" "$out"; fail=1 ;;
+esac
+out=$("$VBSD" --tiles square --cache "$FX/reserve.json" --coords "$FX/reserve-coords.json" \
+    --no-backup --decide 46.0 7.0 2>&1); rc=$?
+case "$out" in
+*"R0 404"*) [ "$rc" = 2 ] || { echo "FAIL: --no-backup refused but exits $rc"; fail=1; } ;;
+*) printf 'FAIL: --no-backup should refuse this short cluster (exit %s)\n%s\n' "$rc" "$out"; fail=1 ;;
+esac
+# 7. A closer primary without a frame is dropped by the engine. UA still needs RF1.
+sed '/^{"mp":"UA",/i\
+{"mp":"EMPTY","rec":"UNICORE UM980","frame":"","xyz":[4401112.397,560273.323,4567528.246],"live":true},
+' "$FX/reserve.json" > "$FX/unframed.json"
+sed '/^"UA":/i\
+"EMPTY":{"x_m":4401112.397,"y_m":560273.323,"z_m":4567528.246,"reference_frame":"","calculation_quality":"FINAL"},
+' "$FX/reserve-coords.json" > "$FX/unframed-coords.json"
+out=$("$VBSD" --tiles square --cache "$FX/unframed.json" --coords "$FX/unframed-coords.json" \
+    --decide 46.0 7.0 2>&1); rc=$?
+case "$out" in
+*"R2 SERVE: homogeneous UM980"*"backup: RF1,"*)
+	[ "$rc" = 0 ] || { echo "FAIL: missing-frame case serves but exits $rc"; fail=1; } ;;
+*) printf 'FAIL: expected RF1 after dropping the unframed primary (exit %s)\n%s\n' "$rc" "$out"; fail=1 ;;
+esac
 rm -rf "$FX"
 
 if [ "$fail" = 0 ]; then

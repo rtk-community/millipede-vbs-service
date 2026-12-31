@@ -652,6 +652,7 @@ int vbs_basecache_policy_view(const struct vbs_basecache *bc, int use_stream_sta
 		pb[i].family = bc->e[i].family;
 		memcpy(pb[i].xyz, bc->e[i].xyz, sizeof pb[i].xyz);
 		pb[i].gps_bands = bc->e[i].gps_bands;
+		pb[i].frame = bc->e[i].frame;
 		/* The live string, not a verdict: an upgraded station clears on the next cache read. */
 		pb[i].fw = bc->e[i].fw;
 		pb[i].live = !bc->e[i].untrusted &&
