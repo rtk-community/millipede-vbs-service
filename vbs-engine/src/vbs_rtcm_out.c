@@ -140,6 +140,17 @@ int vbs_rtcm_out_station(struct vbs_rtcm_out *this, int glonass, uint8_t *buf, i
 	return used;
 }
 
+/* Synthesis can clear every signal of a satellite with unknown frequencies. A bare
+ * satellite record must not produce a header-only MSM or keep another MSM open. */
+static int has_measurement(const obsd_t *obs) {
+	int j;
+
+	for (j = 0; j < NFREQ + NEXOBS; j++)
+		if (obs->code[j] != CODE_NONE && (obs->P[j] != 0.0 || obs->L[j] != 0.0))
+			return 1;
+	return 0;
+}
+
 int vbs_rtcm_out_msm(struct vbs_rtcm_out *this, gtime_t time,
 	const obsd_t *obs, int n, uint8_t *buf, int buflen) {
 	int i, k, used = 0, len;
@@ -152,7 +163,7 @@ int vbs_rtcm_out_msm(struct vbs_rtcm_out *this, gtime_t time,
 	for (k = 0; k < NMSM_TYPES; k++) {
 		present[k] = 0;
 		for (i = 0; i < n; i++)
-			if (satsys(obs[i].sat, NULL) == msm_types[k].sys) {
+			if (satsys(obs[i].sat, NULL) == msm_types[k].sys && has_measurement(&obs[i])) {
 				present[k] = 1;
 				break;
 			}
@@ -183,7 +194,7 @@ int vbs_rtcm_out_msm(struct vbs_rtcm_out *this, gtime_t time,
 		for (i = 0; i < n; i++) {
 			int prn;
 
-			if (satsys(obs[i].sat, &prn) != SYS_GLO)
+			if (satsys(obs[i].sat, &prn) != SYS_GLO || !has_measurement(&obs[i]))
 				continue;
 			if (prn >= 1 && prn <= (int)(sizeof this->rtcm.nav.glo_fcn /
 			    sizeof this->rtcm.nav.glo_fcn[0]) &&
@@ -204,7 +215,7 @@ int vbs_rtcm_out_msm(struct vbs_rtcm_out *this, gtime_t time,
 		 */
 		this->rtcm.obs.n = 0;
 		for (i = 0; i < n && this->rtcm.obs.n < MAXOBS; i++) {
-			if (satsys(obs[i].sat, NULL) != msm_types[k].sys)
+			if (satsys(obs[i].sat, NULL) != msm_types[k].sys || !has_measurement(&obs[i]))
 				continue;
 			this->obs[this->rtcm.obs.n] = obs[i];
 			this->obs[this->rtcm.obs.n].time = time;

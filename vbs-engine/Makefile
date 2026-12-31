@@ -72,6 +72,9 @@ all:	$(OBJS) $(TOOL_BINS)
 %.o:	%.c .buildflags
 	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
 
+# Exercise the live session and RTCM encoder with deterministic synthetic corrections.
+tests/test_session_output: private override LDFLAGS += -Wl,--wrap=vbs_interp_epoch,--wrap=vbs_synth_epoch
+
 # Each tests/test_X.c builds into a standalone binary linking every engine object.
 tests/test_%:	tests/test_%.c $(OBJS) .buildflags
 	$(CC) $(CFLAGS) -MMD -MP -MF $(<:.c=.d) -o $@ $< $(OBJS) $(LDFLAGS)

@@ -355,9 +355,9 @@ static int process_epoch(struct vbs_session *this, struct slot *ms, double now_u
 	static struct vbs_interp_quality vqual[MAXOBS];
 	static double azel[MAXSAT * 2];
 	static obsd_t synth[MAXOBS];
-	static unsigned char buf[8192];
+	static unsigned char buf[8192], station[1024];
 	const obsd_t *mep = ms->obs;
-	int nm = ms->n, nmslip, nmslip_sat = 0, nrefixed = 0, ncl = 0, nvalid, nsynth, i, k, len;
+	int nm = ms->n, nmslip, nmslip_sat = 0, nrefixed = 0, ncl = 0, nvalid, nsynth, i, k, len, nstation;
 	double mxyz[3], vxyz[3], vpos[3];
 	gtime_t t = ms->t;
 	int incomplete = 0;
@@ -559,13 +559,24 @@ static int process_epoch(struct vbs_session *this, struct slot *ms, double now_u
 		this->stats.epochs_no_corr++;
 		return 0;
 	}
-	for (k = 0; k < nsynth; k++)
-		if (sysidx(synth[k].sat) >= 0)
-			this->stats.out_sys[sysidx(synth[k].sat)]++;
-
 	/* §5.3: stamp the output's lock-time signalling, in place on `synth` */
 	vbs_lock_update(this->lock, t, mep, nm, synth, nsynth, vcorr, nvalid,
 	    mslip_sat, nmslip_sat, refixed, nrefixed);
+
+	/* Encode first. A rejected or empty MSM must neither switch the rover away from
+	 * its physical base nor extend the lifetime of a previous virtual epoch. */
+	if ((this->opt.sys_mask & SYS_GLO) && !this->glo_fcn_installed)
+		vbs_session_refresh_glo(this);
+	len = vbs_rtcm_out_msm(this->rtcm, t, synth, nsynth, buf, sizeof buf);
+	if (len <= 0) {
+		/* None of the signals stamped above made it onto the wire. */
+		vbs_lock_update(this->lock, t, NULL, 0, NULL, 0, NULL, 0, NULL, 0, NULL, 0);
+		this->stats.epochs_no_corr++;
+		return 0;
+	}
+	for (k = 0; k < nsynth; k++)
+		if (sysidx(synth[k].sat) >= 0)
+			this->stats.out_sys[sysidx(synth[k].sat)]++;
 
 	memcpy(this->last_synth, synth, nsynth * sizeof *synth);
 	this->nlast_synth = nsynth;
@@ -582,23 +593,13 @@ static int process_epoch(struct vbs_session *this, struct slot *ms, double now_u
 
 	/* station messages every pos_period_s, and before the first observations */
 	if (!this->pos_sent_once || timediff(t, this->last_pos_sent) >= this->opt.pos_period_s) {
-		if ((len = vbs_rtcm_out_1005(this->rtcm, buf, sizeof buf)) > 0)
-			emit(this, buf, len);
-		if ((len = vbs_rtcm_out_station(this->rtcm, (this->opt.sys_mask & SYS_GLO) != 0,
-		    buf, sizeof buf)) > 0)
-			emit(this, buf, len);
+		nstation = vbs_session_station_msgs(this, station, sizeof station);
+		if (nstation > 0)
+			emit(this, station, nstation);
 		this->last_pos_sent = t;
 		this->pos_sent_once = 1;
 		this->last_keepalive_unix = now_unix;
 		this->epochs_out_at_keepalive = this->stats.epochs_out + 1;
-	}
-	if ((this->opt.sys_mask & SYS_GLO) && !this->glo_fcn_installed)
-		vbs_session_refresh_glo(this);
-	len = vbs_rtcm_out_msm(this->rtcm, t, synth, nsynth, buf, sizeof buf);
-	if (len < 0) {
-		/* GLONASS without channel numbers: refuse the epoch rather than emit it wrong (D90) */
-		this->stats.epochs_no_corr++;
-		return 0;
 	}
 	emit(this, buf, len);
 	this->stats.epochs_out++;
