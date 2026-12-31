@@ -1081,14 +1081,17 @@ static void on_epoch(struct vbs_feed *feed, const obsd_t *obs, int n, void *arg)
 	static obsd_t c2wbuf[MAXOBS];
 	struct dispatch *dp = (struct dispatch *)arg;
 	struct daemon *d = dp->d;
+	struct vbs_feed_stats st;
 	int i, k;
 
-	(void)feed;
+	vbs_feed_get_stats(feed, &st);
+	d->bc.e[dp->fr->cache_idx].last_epoch_unix = st.last_epoch_unix;
+	if (!vbs_feed_healthy(feed, dp->now))
+		return;		/* a replay must not revive the base between housekeeping ticks */
 	if ((k = c2w_correct(d, dp->fr, obs, n, c2wbuf)) > 0) {
 		obs = c2wbuf;
 		n = k;
 	}
-	d->bc.e[dp->fr->cache_idx].last_epoch_unix = dp->now;
 	d->bc.e[dp->fr->cache_idx].stream_ok = 1;
 	for (i = 0; i < MAXSESSIONS; i++) {
 		struct tilesess *ts = &d->sess[i];

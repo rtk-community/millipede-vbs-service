@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "vbs/vbs_feed.h"
+#include "vbs/vbs_rtcm_out.h"
 
 #define RECORD_DIR	"testdata/rtcm"
 
@@ -74,6 +75,51 @@ static void sink(const char *mp, const void *buf, size_t n, void *arg) {
 	vbs_feed_input(c->feed, (const unsigned char *)buf, (int)n, c->clock, &fs);
 }
 
+/* A frozen observation clock is possible even with valid frames arriving every second. */
+static void test_progress(void) {
+	static nav_t nav;
+	double xyz[3] = {4582081.2, 55183.6, 4421736.6};
+	struct vbs_rtcm_out *enc = vbs_rtcm_out_new(1, xyz);
+	struct ctx c = {0};
+	struct vbs_feed_sink fs = {on_epoch, on_message, &c};
+	struct vbs_feed_stats st;
+	obsd_t obs = {0};
+	unsigned char buf[2048];
+	int i, offsets[] = {0, 0, -1, 0, 1};
+
+	c.feed = vbs_feed_open_offline("CLOCK", &nav, 2.0);
+	if (!enc || !c.feed) {
+		check(0, "offline clock test created");
+		goto done;
+	}
+	obs.sat = satno(SYS_GPS, 1);
+	obs.code[0] = CODE_L1C;
+	obs.P[0] = 22000000.0;
+	obs.L[0] = 115000000.0;
+	for (i = 0; i < 5; i++) {
+		int n;
+
+		obs.time = gpst2time(2400, 1000 + offsets[i]);
+		n = vbs_rtcm_out_msm(enc, obs.time, &obs, 1, buf, sizeof buf);
+		if (n <= 0 || vbs_feed_input(c.feed, buf, n, 100 + i, &fs) != 1) {
+			check(0, "one decoded epoch per synthetic MSM7");
+			goto done;
+		}
+		if (i == 2)
+			check(vbs_feed_healthy(c.feed, 102), "healthy through the stale threshold");
+		if (i == 3) {
+			vbs_feed_get_stats(c.feed, &st);
+			check(!vbs_feed_healthy(c.feed, 103), "repeats and older epochs cannot keep a feed live");
+			check(st.last_epoch_unix == 100, "age is measured from the last advance");
+		}
+	}
+	check(vbs_feed_healthy(c.feed, 104), "the first newer epoch restores health");
+	check(c.frames == 5 && c.epochs == 5, "raw frames and epoch callbacks remain available");
+done:
+	vbs_feed_close(c.feed);
+	vbs_rtcm_out_free(enc);
+}
+
 int main(void) {
 	static nav_t nav;
 	struct ctx c;
@@ -82,11 +128,12 @@ int main(void) {
 	const sta_t *sta;
 	int i, neph = 0, ngeph = 0;
 
+	test_progress();
 	printf("=== RTCM feed on the recorded T30 capture ===\n");
 	if (access(RECORD_DIR "/STA_R.rtcm3", R_OK) != 0) {
 		printf("  capture not present under %s\n", RECORD_DIR);
 		printf("SKIPPED: recorded capture not available\n");
-		return 0;
+		return nfail != 0;
 	}
 	check(vbs_feed_nav_init(&nav) == 0, "shared nav allocated");
 	memset(&c, 0, sizeof c);

@@ -9,7 +9,7 @@
  * are merged into the shared nav; the station record (1005/1006 position, 1033 receiver and
  * antenna, 1230 GLONASS biases) is kept for the sessions that will advertise it.
  *
- * Health is the only judgement made here: a feed that has delivered no epoch for `stale_s` is
+ * Health is the only judgement made here: a feed whose GNSS time has not advanced for `stale_s` is
  * unhealthy, and the daemon elects a replacement (the closest remaining station) and re-forms
  * the cluster. Nothing about correction quality is decided at this level -- D112 found no
  * stream statistic that predicts it.
@@ -34,8 +34,8 @@ struct vbs_feed_stats {
 	long station_msgs;
 	long bytes;
 	long decode_errors;
-	double last_epoch_unix;		/* 0 until the first */
-	gtime_t last_epoch_time;	/* GNSS time of the last epoch */
+	double last_epoch_unix;		/* arrival of the newest observation, 0 until the first */
+	gtime_t last_epoch_time;	/* greatest observation time seen since opening */
 };
 
 struct vbs_feed;

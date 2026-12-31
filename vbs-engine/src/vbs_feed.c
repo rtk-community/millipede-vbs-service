@@ -158,8 +158,13 @@ static void handle_ret(struct vbs_feed *this, int ret) {
 	switch (ret) {
 	case 1:				/* observation epoch complete */
 		this->stats.epochs++;
-		this->stats.last_epoch_unix = this->now;
-		this->stats.last_epoch_time = this->rtcm.time;
+		/* Count and deliver all decodes, including separate messages at the same
+		 * epoch. Only a newer observation can refresh the feed's health. */
+		if (this->rtcm.obs.n > 0 && (this->stats.last_epoch_unix <= 0.0 ||
+		    timediff(this->rtcm.obs.data[0].time, this->stats.last_epoch_time) > 0.0)) {
+			this->stats.last_epoch_unix = this->now;
+			this->stats.last_epoch_time = this->rtcm.obs.data[0].time;
+		}
 		this->epochs_this_pump++;
 		if (this->sink.on_epoch && this->rtcm.obs.n > 0)
 			this->sink.on_epoch(this, this->rtcm.obs.data, this->rtcm.obs.n, this->sink.arg);
