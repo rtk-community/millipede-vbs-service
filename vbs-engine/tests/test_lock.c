@@ -221,6 +221,47 @@ static void test_encoded(void) {
 	vbs_lock_free(lk);
 }
 
+/* The satellite stays up, but a different L2 signal occupies the same observation slot. */
+static void test_signal_change(void) {
+	struct vbs_lock *lk = vbs_lock_new(NULL);
+	gtime_t t0 = epoch2time((double[]){2026, 7, 29, 0, 0, 0});
+	double xyz[3] = {4582081.2, 55183.6, 4421736.6};
+	struct vbs_rtcm_out *enc = vbs_rtcm_out_new(0, xyz);
+	uint8_t buf[2048];
+	int k;
+
+	/* GPS MSM7 with one satellite and two cells (L1C then L2): frame header, MSM
+	 * header and masks, cell mask, satellite data, fine pseudoranges and phases. */
+	const int lock_bit = 24 + 169 + 2 + 36 + 2 * (20 + 24);
+
+	if (lk == NULL || enc == NULL) {
+		check(0, "signal change: encoder and tracker created");
+		goto done;
+	}
+	for (k = 0; k < 5; k++) {
+		gtime_t t = timeadd(t0, k);
+		obsd_t master, synth;
+		int restart = k == 0 || k == 2 || k == 3;
+		int len;
+
+		make_obs(&master, t);
+		if (k == 2)
+			master.code[1] = CODE_L2L;
+		synth = master;
+		vbs_lock_update(lk, t, &master, 1, &synth, 1, NULL, 0, NULL, 0, NULL, 0);
+		check((synth.LLI[1] & 1) == restart &&
+		    vbs_lock_seconds(lk, SAT, 1) == (restart ? 0.0 : 1.0), "L2 arc at t+%d", k);
+		len = vbs_rtcm_out_msm(enc, t, &synth, 1, buf, sizeof buf);
+		check(len * 8 >= lock_bit + 20 + 24 && getbitu(buf, 24, 12) == 1077 &&
+		    (getbitu(buf, lock_bit, 10) == 0) == (k == 0) &&
+		    (getbitu(buf, lock_bit + 10, 10) == 0) == restart,
+		    "MSM7 at t+%d: L1 continues, L2 restarts only on a new arc", k);
+	}
+done:
+	vbs_rtcm_out_free(enc);
+	vbs_lock_free(lk);
+}
+
 /*
  * The gap case, end to end on the wire.
  *
@@ -334,6 +375,7 @@ static void test_gap_on_the_wire(void) {
 int main(void) {
 	test_events();
 	test_encoded();
+	test_signal_change();
 	test_gap_on_the_wire();
 	printf("%s: %d failure(s)\n", failures ? "FAILED" : "PASSED", failures);
 	return failures ? 1 : 0;

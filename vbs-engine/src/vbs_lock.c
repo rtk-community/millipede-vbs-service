@@ -13,6 +13,7 @@
 struct slot_state {
 	int valid;
 	int seen;			/* present in this epoch's output set */
+	uint8_t code;			/* signal occupying this slot at the last epoch */
 	gtime_t last;
 	double lock_s;			/* seconds of continuous phase at the VBS */
 	double last_corr_dI, last_corr_dT;
@@ -182,7 +183,9 @@ int vbs_lock_update(struct vbs_lock *this, gtime_t time,
 			 * or after a gap. Either way continuity cannot be assumed.
 			 */
 			dt = s->valid ? fabs(timediff(time, s->last)) : 0.0;
-			if (!s->valid)
+			/* Two signals on the same band can take turns in one slot. Neither
+			 * inherits the other's phase arc, even on consecutive epochs. */
+			if (!s->valid || s->code != synth[i].code[j])
 				reason |= VBS_LOCK_NEW;
 			else if (dt > this->opt.max_gap_s)
 				reason |= VBS_LOCK_FDE_RETURN;
@@ -196,6 +199,7 @@ int vbs_lock_update(struct vbs_lock *this, gtime_t time,
 			}
 			s->valid = 1;
 			s->seen = 1;
+			s->code = synth[i].code[j];
 			s->last = time;
 
 			/*
