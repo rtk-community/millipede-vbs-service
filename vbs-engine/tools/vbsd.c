@@ -124,6 +124,8 @@ struct feedref {
 	 */
 	struct vbs_c2wcal_base *c2w;
 	int c2w_logged;
+	double initial_xyz[3];		/* first advertised reference on this feed */
+	int reference_shifted;
 };
 
 struct tilesess {
@@ -192,6 +194,7 @@ struct daemon {
 	 * build while the reserve's leave-one-out results are still out.
 	 */
 	int no_backup;
+	int watch_reference;
 	/*
 	 * Field-test mode, never production (docs/vbs/field-test.md). --exclude-km hides every base
 	 * within that distance of the tile centre, as if the area had a coverage gap that size;
@@ -1101,6 +1104,36 @@ static void on_epoch(struct vbs_feed *feed, const obsd_t *obs, int n, void *arg)
 	}
 }
 
+/* Changes for --watch-reference (2026-12-31) are AGPL-3.0-only.
+ * Original code retains its BSD-3-Clause notice in LICENSE. See LICENSES/AGPL-3.0-only.txt. */
+/* A receiver may start advertising a different reference after a gap. This is
+ * evidence of a change to the stream, not proof of physical antenna motion.
+ * Keep the original anchor so that slow changes accumulate. */
+static void watch_reference(struct feedref *fr) {
+	const double *xyz = vbs_feed_station(fr->feed)->pos;
+	double pos[3], dx[3], enu[3], horizontal;
+	int i;
+
+	if (!fr->pos_checked) {
+		memcpy(fr->initial_xyz, xyz, sizeof fr->initial_xyz);
+		return;
+	}
+	if (!fr->reference_shifted && !memcmp(fr->initial_xyz, xyz, sizeof fr->initial_xyz))
+		return;
+	ecef2pos(fr->initial_xyz, pos);
+	for (i = 0; i < 3; i++)
+		dx[i] = xyz[i] - fr->initial_xyz[i];
+	ecef2enu(pos, dx, enu);
+	horizontal = hypot(enu[0], enu[1]);
+	if (!fr->reference_shifted && horizontal > 0.05) {
+		fr->reference_shifted = 1;
+		logmsg("coordinate: %s reference shifted horizontally by %.3f m", fr->mp, horizontal);
+	} else if (fr->reference_shifted && horizontal < 0.025) {
+		fr->reference_shifted = 0;
+		logmsg("coordinate: %s reference restored", fr->mp);
+	}
+}
+
 static void housekeeping(struct daemon *d, double now) {
 	int i, k;
 
@@ -1118,6 +1151,8 @@ static void housekeeping(struct daemon *d, double now) {
 		 * mis-surveyed base, and D56 found stations 7-13 cm off. Either way it lands in the
 		 * corrections, so it is said once, loudly, with the numbers.
 		 */
+		if (d->watch_reference && vbs_feed_has_position(fr->feed))
+			watch_reference(fr);
 		if (!fr->pos_checked && vbs_feed_has_position(fr->feed)) {
 			const sta_t *st = vbs_feed_station(fr->feed);
 			double dm = dist_m(st->pos, e->xyz);
@@ -1505,7 +1540,7 @@ static void usage(void) {
 	    "            [--tiles hex|square]                 (tile grid; hexagons by default, D172)\n"
 	    "            [--no-check-bands] [--max-aux N] [--min-aux N] [--no-backup]\n"
 	    "            [--force] [--exclude-km R]       (field tests only, never production)\n"
-	    "            [--coords FILE [--coords-max-m M]]\n"
+	    "            [--coords FILE [--coords-max-m M]] [--watch-reference]\n"
 	    "            [--c2w-cal run:SEC|l2c:SEC]          (UM980 L2 P(Y) self-calibration, D167)\n"
     "                                                  (SIGHUP re-reads the cache)\n"
 	    "       vbsd --cache FILE --decide LAT LON\n");
@@ -1534,6 +1569,8 @@ int main(int argc, char **argv) {
 			d.cache_path = argv[++i];
 		else if (!strcmp(argv[i], "--coords") && i + 1 < argc)
 			d.coords_path = argv[++i];
+		else if (!strcmp(argv[i], "--watch-reference"))
+			d.watch_reference = 1;
 		else if (!strcmp(argv[i], "--coords-max-m") && i + 1 < argc)
 			d.coords_max_m = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--caster") && i + 1 < argc) {
