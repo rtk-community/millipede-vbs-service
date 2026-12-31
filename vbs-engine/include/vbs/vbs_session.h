@@ -82,6 +82,7 @@ struct vbs_session_opt {
 	double pos_period_s;		/* how often to send 1005 (+1033, 1230) */
 	double max_wait_s;		/* run an incomplete epoch after this long */
 	double reconverge_s;		/* no VBS epoch for this long after converging: back to pass-through */
+	int first_arrival;		/* time max_wait_s from the first push of a pending epoch */
 };
 
 /* The shipped configuration: the flag set every Phase 1 result was measured with. */

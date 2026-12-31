@@ -267,13 +267,14 @@ int vbs_session_push(struct vbs_session *this, int station, const obsd_t *obs, i
 				return -1;
 			dst = oldest;
 		}
-	}
+		dst->arrived = now_unix;
+	} else if (!this->opt.first_arrival)
+		dst->arrived = now_unix;
 	if (n > MAXOBS)
 		n = MAXOBS;
 	memcpy(dst->obs, obs, n * sizeof *obs);
 	dst->n = n;
 	dst->t = t;
-	dst->arrived = now_unix;
 	dst->used = 0;
 	dst->filled = 1;
 	if (station == this->master)

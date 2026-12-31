@@ -184,6 +184,7 @@ struct daemon {
 	double coords_max_m;
 	int caster_port, listen_port, check_bands;
 	double hysteresis_m, stale_s, idle_s, feed_idle_s, connect_grace_s;
+	int first_arrival;
 	int max_aux;
 	int min_aux;		/* cluster admission floor; 0 = the engine's default */
 	/*
@@ -640,6 +641,7 @@ static int session_build(struct daemon *d, struct tilesess *ts, const struct vbs
 		}
 	}
 	vbs_session_default_opt(&so);
+	so.first_arrival = d->first_arrival;
 	so.sys_mask = SYS_GPS | SYS_GAL | SYS_CMP | (ts->glonass ? SYS_GLO : 0);
 	so.dispersive = ts->dispersive;
 	so.prefer_l2c = ts->prefer_l2c;
@@ -1503,6 +1505,7 @@ static void usage(void) {
 	    "usage: vbsd --cache FILE --caster HOST[:PORT] [--user U --password P] [--listen PORT]\n"
 	    "            [--allow IP[/bits],...] [--hysteresis-m M] [--stale-s S] [--idle-s S]\n"
 	    "            [--tiles hex|square]                 (tile grid; hexagons by default, D172)\n"
+	    "            [--first-arrival]                 (start the epoch timeout at the first arrival)\n"
 	    "            [--no-check-bands] [--max-aux N] [--min-aux N] [--no-backup]\n"
 	    "            [--force] [--exclude-km R]       (field tests only, never production)\n"
 	    "            [--coords FILE [--coords-max-m M]]\n"
@@ -1563,6 +1566,8 @@ int main(int argc, char **argv) {
 			d.stale_s = atof(argv[++i]);
 		else if (!strcmp(argv[i], "--idle-s") && i + 1 < argc)
 			d.idle_s = atof(argv[++i]);
+		else if (!strcmp(argv[i], "--first-arrival"))
+			d.first_arrival = 1;
 		else if (!strcmp(argv[i], "--max-aux") && i + 1 < argc)
 			d.max_aux = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--min-aux") && i + 1 < argc)
