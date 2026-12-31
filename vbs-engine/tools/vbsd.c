@@ -1,3 +1,5 @@
+/* Changes for --watch-motion (2026-12-31) are AGPL-3.0-only.
+ * Original code retains its BSD-3-Clause notice in LICENSE. See LICENSES/AGPL-3.0-only.txt. */
 /*
  * vbsd -- the VBS caster (spec §6b).
  *
@@ -26,7 +28,7 @@
  * Usage:
  *   vbsd --cache base_cache.json --coords COORDINATES.json --caster HOST[:PORT]
  *        [--user U --password P] [--listen PORT] [--hysteresis-m 300] [--stale-s 30]
- *        [--idle-s 120] [--check-bands] [--no-backup] [--tiles hex|square] [--force] [--exclude-km R]
+ *        [--idle-s 120] [--check-bands] [--no-backup] [--watch-motion] [--tiles hex|square] [--force] [--exclude-km R]
  *   vbsd --cache base_cache.json --decide LAT LON        # print the decision and exit
  *
  * --force and --exclude-km are for field tests only (docs/vbs/field-test.md), never production.
@@ -53,6 +55,7 @@
 #include "vbs/vbs_c2wcal.h"
 #include "vbs/vbs_cluster.h"
 #include "vbs/vbs_feed.h"
+#include "vbs/vbs_motion.h"
 #include "vbs/vbs_gga.h"
 #include "vbs/vbs_policy.h"
 #include "vbs/vbs_session.h"
@@ -111,6 +114,7 @@ static const char *disp_str(int dispersive, int iono_sys) {
 /* ---- state -------------------------------------------------------------------------------- */
 
 struct feedref {
+	struct vbs_motion motion;
 	struct vbs_feed *feed;
 	char mp[64];
 	int cache_idx;
@@ -182,7 +186,7 @@ struct daemon {
 	 */
 	const char *coords_path;
 	double coords_max_m;
-	int caster_port, listen_port, check_bands;
+	int caster_port, listen_port, check_bands, watch_motion;
 	double hysteresis_m, stale_s, idle_s, feed_idle_s, connect_grace_s;
 	int max_aux;
 	int min_aux;		/* cluster admission floor; 0 = the engine's default */
@@ -1084,6 +1088,15 @@ static void on_epoch(struct vbs_feed *feed, const obsd_t *obs, int n, void *arg)
 	int i, k;
 
 	(void)feed;
+	/* Optional diagnostics only. A warning must never take a feed out of service. */
+	if (d->watch_motion) {
+		double east, north;
+
+		if (vbs_motion_epoch(&dp->fr->motion, d->bc.e[dp->fr->cache_idx].xyz,
+		    &d->nav, obs, n, &east, &north) == 1)
+			logmsg("motion: %s possible station movement E %+.3f N %+.3f m",
+			    dp->fr->mp, east, north);
+	}
 	if ((k = c2w_correct(d, dp->fr, obs, n, c2wbuf)) > 0) {
 		obs = c2wbuf;
 		n = k;
@@ -1503,7 +1516,7 @@ static void usage(void) {
 	    "usage: vbsd --cache FILE --caster HOST[:PORT] [--user U --password P] [--listen PORT]\n"
 	    "            [--allow IP[/bits],...] [--hysteresis-m M] [--stale-s S] [--idle-s S]\n"
 	    "            [--tiles hex|square]                 (tile grid; hexagons by default, D172)\n"
-	    "            [--no-check-bands] [--max-aux N] [--min-aux N] [--no-backup]\n"
+	    "            [--no-check-bands] [--max-aux N] [--min-aux N] [--no-backup] [--watch-motion]\n"
 	    "            [--force] [--exclude-km R]       (field tests only, never production)\n"
 	    "            [--coords FILE [--coords-max-m M]]\n"
 	    "            [--c2w-cal run:SEC|l2c:SEC]          (UM980 L2 P(Y) self-calibration, D167)\n"
@@ -1571,6 +1584,8 @@ int main(int argc, char **argv) {
 			d.check_bands = 1;
 		else if (!strcmp(argv[i], "--no-check-bands"))
 			d.check_bands = 0;
+		else if (!strcmp(argv[i], "--watch-motion"))
+			d.watch_motion = 1;
 		else if (!strcmp(argv[i], "--no-backup"))
 			d.no_backup = 1;
 		else if (!strcmp(argv[i], "--c2w-cal") && i + 1 < argc) {
